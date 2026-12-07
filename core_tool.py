@@ -364,135 +364,144 @@ def draw_text(screen, font, text, pos, color=MAIN):
     screen.blit(font.render(str(text), True, color), pos)
 
 
-def green_rain_intro(screen, clock):
-    font = pygame.font.SysFont("couriernew", FONT_SIZE, bold=True)
-    small = pygame.font.SysFont("couriernew", 16, bold=True)
+
+def boot_intro(screen, clock):
+    import math, colorsys
+    RAIN_DURATION_MS = 3400
+    CREDIT_HOLD_MS = 2600
+    EXIT_DURATION_MS = 900
+    BG_COLOR = (4, 2, 10)
+    RED_MAIN = (255, 25, 45)
+    RED_BRIGHT = (255, 110, 120)
+    CREDIT_TEXT = "CORE TOOLS"
+    SUBTITLE = "Elliot Alderson"
+
+    def hsv(h, s, v):
+        r, g, b = colorsys.hsv_to_rgb(h % 1.0, s, v)
+        return int(r * 255), int(g * 255), int(b * 255)
+    rain_font = pygame.font.SysFont("couriernew", FONT_SIZE, bold=True)
+    credit_font = pygame.font.SysFont("georgia", 78, italic=True, bold=True)
+    sub_font = pygame.font.SysFont("couriernew", 20, bold=True)
+    prompt_font = pygame.font.SysFont("couriernew", 22, bold=True)
+
+    CHARSET = (
+        "日ﾊﾐﾋｰｳｼﾅﾓﾆｻﾜﾂｵﾘｱﾎﾃﾏｹﾒｴｶｷﾑﾕﾗｾﾈｽﾀﾇﾍ"
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#$%&*<>/\\"
+    )
     cols = WIDTH // FONT_SIZE
-    drops = [random.randint(-25, 0) for _ in range(cols)]
-    speeds = [random.uniform(0.55, 1.25) for _ in range(cols)]
-    fade = pygame.Surface((WIDTH, HEIGHT))
-    fade.set_alpha(36)
-    fade.fill(BG)
-    start = pygame.time.get_ticks()
-    while pygame.time.get_ticks() - start < 2200:
-        elapsed = pygame.time.get_ticks() - start
+    drops = [random.randint(-30, 0) for _ in range(cols)]
+    # each column gets its own hue so the rain is multicolored, not monochrome
+    col_hue = [random.random() for _ in range(cols)]
+    col_speed = [random.uniform(0.6, 1.3) for _ in range(cols)]
+
+    fade_surface = pygame.Surface((WIDTH, HEIGHT))
+    fade_surface.set_alpha(34)
+    fade_surface.fill(BG_COLOR)
+
+    start_ticks = pygame.time.get_ticks()
+    show_credit = False
+    credit_alpha = 0
+    pulse_t = 0.0
+    hue_shift = 0.0
+    credit_start = None
+    prompt_ready = False
+    proceed = False
+    exiting = False
+    exit_start = None
+
+    while True:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
-                return False
-            if event.type == pygame.KEYDOWN and event.key in (pygame.K_RETURN, pygame.K_SPACE):
-                return True
-            if event.type == pygame.KEYDOWN and event.key in (pygame.K_ESCAPE, pygame.K_q):
-                return False
-        screen.blit(fade, (0, 0))
+                pygame.quit(); sys.exit()
+            elif event.type == pygame.KEYDOWN:
+                if event.key in (pygame.K_ESCAPE, pygame.K_q):
+                    pygame.quit(); sys.exit()
+                elif event.key == pygame.K_SPACE:
+                    show_credit = True
+                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER) and prompt_ready and not exiting:
+                    exiting = True
+                    exit_start = pygame.time.get_ticks()
+
+        elapsed = pygame.time.get_ticks() - start_ticks
+        if elapsed > RAIN_DURATION_MS:
+            show_credit = True
+        if show_credit and credit_start is None:
+            credit_start = pygame.time.get_ticks()
+
+        hue_shift += 0.0016
+
+        # trail fade (slightly tinted so trails pick up a faint color wash)
+        screen.blit(fade_surface, (0, 0))
+
+        step_chance = 0.035 if show_credit else 0.09
+        speed_mult = 1.0
+        if exiting:
+            speed_mult = 1.0 + 3.0 * min(1.0, (pygame.time.get_ticks() - exit_start) / EXIT_DURATION_MS)
         for i in range(cols):
-            x, y = i * FONT_SIZE, int(drops[i] * FONT_SIZE)
-            screen.blit(font.render(random.choice(string.digits), True, BRIGHT), (x, y))
-            screen.blit(font.render(random.choice(string.digits), True, MAIN), (x, y - FONT_SIZE))
-            screen.blit(font.render(random.choice(string.digits), True, DIM), (x, y - 2 * FONT_SIZE))
-            if y > HEIGHT and random.random() > 0.92:
-                drops[i] = random.randint(-12, 0)
+            x = i * FONT_SIZE
+            y = drops[i] * FONT_SIZE
+
+            # leading character: bright, near-white with a hue tint
+            lead_hue = (col_hue[i] + hue_shift) % 1.0
+            lead_color = hsv(lead_hue, 0.35, 1.0)
+            ch = random.choice(CHARSET)
+            screen.blit(rain_font.render(ch, True, lead_color), (x, y))
+
+            # trailing character behind it: fully saturated color
+            trail_hue = (col_hue[i] + hue_shift + 0.02) % 1.0
+            trail_color = hsv(trail_hue, 0.95, 0.9)
+            screen.blit(rain_font.render(random.choice(CHARSET), True, trail_color), (x, y - FONT_SIZE))
+
+            # second trailing glyph, dimmer, same hue family
+            dim_color = hsv(trail_hue, 0.9, 0.35)
+            screen.blit(rain_font.render(random.choice(CHARSET), True, dim_color), (x, y - 2 * FONT_SIZE))
+
+            if y > HEIGHT and random.random() > (1 - step_chance):
+                drops[i] = 0
+                col_hue[i] = random.random()
             else:
-                drops[i] += speeds[i]
-        prompt = small.render("[ENTER / SPACE to skip]", True, DIM)
-        screen.blit(prompt, prompt.get_rect(bottomright=(WIDTH - 16, HEIGHT - 12)))
-        pygame.display.flip()
-        clock.tick(60)
-    return True
+                drops[i] += col_speed[i] * speed_mult
 
+        if show_credit:
+            pulse_t += 0.09
+            credit_alpha = min(255, credit_alpha + 9)
 
-def draw_login(screen, fonts):
-    f, big, small = fonts
-    screen.fill(BG)
-    title = big.render("HUD TOOLKIT", True, BRIGHT)
-    screen.blit(title, title.get_rect(center=(WIDTH // 2, 170)))
-    draw_text(screen, f, "Optional username (type, then Enter) or press Enter to skip", (180, 240), DIM)
-    box = pygame.Rect(180, 285, 640, 44)
-    pygame.draw.rect(screen, MAIN, box, 2)
-    draw_text(screen, f, state["username"] + "_", (box.x + 12, box.y + 10), BRIGHT)
-    draw_text(screen, small, "No account or password is required.", (180, 350), DIM)
+            pulse = 0.5 + 0.5 * math.sin(pulse_t)
+            scale_pulse = 1.0 + 0.015 * pulse
 
+            text_surf = credit_font.render(CREDIT_TEXT, True, WHITE)
+            if scale_pulse != 1.0:
+                w, h = text_surf.get_size()
+                text_surf = pygame.transform.smoothscale(
+                    text_surf, (max(1, int(w * scale_pulse)), max(1, int(h * scale_pulse)))
+                )
+            text_rect = text_surf.get_rect(center=(WIDTH // 2, HEIGHT // 2 - 10))
 
-def draw_hud(screen, fonts):
-    f, big, small = fonts
-    screen.fill(BG)
-    screen.blit(big.render("HUD TOOLKIT", True, BRIGHT), big.get_rect(center=(WIDTH // 2, 26)))
-    if state["username"]:
-        draw_text(screen, small, "User: " + state["username"], (WIDTH - 210, 12), MAIN)
-    names = [label("network"), label("osint"), label("utilities")]
-    for i, name in enumerate(names):
-        rect = pygame.Rect(20 + i * 325, 60, 310, 42)
-        pygame.draw.rect(screen, BRIGHT if i == state["panel"] else MAIN, rect, 2)
-        txt = f.render(name, True, BRIGHT if i == state["panel"] else MAIN)
-        screen.blit(txt, txt.get_rect(center=rect.center))
-    tools = tool_list()
-    top = 125
-    for i, (name, desc) in enumerate(tools):
-        y = top + i * 34
-        if y > HEIGHT - 70:
-            break
-        active = i == state["sel"]
-        draw_text(screen, f, ("> " if active else "  ") + name, (40, y), BRIGHT if active else MAIN)
-        draw_text(screen, small, desc, (390, y + 3), DIM if not active else MAIN)
-    draw_text(screen, small, "UP/DOWN select  TAB panel  ENTER open  F settings  ESC quit", (20, HEIGHT - 30), DIM)
+            # red glow halo, several soft passes offset outward with a breathing pulse
+            glow_layer = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+            glow_boost = int(40 * pulse)
+            for k in range(6):
+                offset = 4 + k * 3
+                glow_color = (min(255, RED_MAIN[0] + glow_boost),
+                              min(255, RED_MAIN[1] + glow_boost // 2),
+                              min(255, RED_MAIN[2] + glow_boost // 2))
+                glow_text = credit_font.render(CREDIT_TEXT, True, glow_color)
+                glow_text.set_alpha(max(0, 90 - k * 10))
+                for dx, dy in [(-offset, 0), (offset, 0), (0, -offset), (0, offset),
+                               (-offset, -offset), (offset, offset)]:
+                    glow_layer.blit(glow_text, text_rect.move(dx, dy), special_flags=pygame.BLEND_RGBA_ADD)
+            glow_layer.set_alpha(credit_alpha)
+            screen.blit(glow_layer, (0, 0))
 
-
-def draw_tool_screen(screen, fonts):
-    f, big, small = fonts
-    screen.fill(BG)
-    screen.blit(big.render(state["tool"] or "TOOL", True, BRIGHT), (20, 20))
-    draw_text(screen, f, "Input (type below; press Enter to run):", (20, 75), MAIN)
-    box = pygame.Rect(20, 110, WIDTH - 40, 42)
-    pygame.draw.rect(screen, MAIN, box, 2)
-    draw_text(screen, f, state["input"] + ("_" if pygame.time.get_ticks() // 500 % 2 == 0 else ""), (box.x + 10, box.y + 9), BRIGHT)
-    draw_text(screen, small, "ESC: back   ENTER: run   BACKSPACE: delete", (20, 175), DIM)
-    draw_text(screen, small, "Use only on systems and services you own or are authorized to assess.", (20, HEIGHT - 28), DIM)
-
-
-def draw_result(screen, fonts):
-    f, big, small = fonts
-    screen.fill(BG)
-    screen.blit(big.render("RESULT", True, BRIGHT), (20, 20))
-    y = 75
-    for line in state["results"]:
-        # Wrap long output to fit the window.
-        chunks = [line[i:i:1] for i in []]  # kept empty; wrapping below is character-based
-        while len(line) > 110:
-            draw_text(screen, f, line[:110], (20, y), MAIN)
-            line = line[110:]
-            y += 27
-            if y > HEIGHT - 60:
-                break
-        if y <= HEIGHT - 60:
-            draw_text(screen, f, line, (20, y), MAIN)
-            y += 27
-    draw_text(screen, small, "ENTER / ESC: return", (20, HEIGHT - 28), DIM)
-
-
-def draw_settings(screen, fonts):
-    f, big, small = fonts
-    screen.fill(BG)
-    screen.blit(big.render(label("settings"), True, BRIGHT), (20, 50))
-    options = [label("theme"), label("language"), label("credits")]
-    values = [state["theme"].upper(), state["language"], ""]
-    for i, option in enumerate(options):
-        active = i == state["settings_sel"]
-        suffix = " : " + values[i] if values[i] else ""
-        draw_text(screen, f, ("> " if active else "  ") + option + suffix, (40, 130 + i * 50), BRIGHT if active else MAIN)
-    draw_text(screen, small, "UP/DOWN select   LEFT/RIGHT change   ENTER change   ESC back", (20, HEIGHT - 45), DIM)
-
-
-def draw_credits(screen, fonts):
-    f, big, small = fonts
-    screen.fill(BG)
-    screen.blit(big.render("CREDITS", True, BRIGHT), big.get_rect(center=(WIDTH // 2, 220)))
-    draw_text(screen, f, "Elliot Alderson ™ 2026", (WIDTH // 2 - 140, 290), BRIGHT)
-    draw_text(screen, small, "All Rights Reserved", (WIDTH // 2 - 95, 330), DIM)
-    draw_text(screen, small, "ESC: back", (20, HEIGHT - 28), DIM)
-
-
-def change_setting(direction):
-    selected = state["settings_sel"]
-    if selected == 0:
-        themes = list(THEMES)
-        idx = themes.index(state["theme"])
-        state["the
+            # main title: solid red with a subtle brightness pulse, no gradient
+            title_brightness = RED_MAIN[0] + int((RED_BRIGHT[0] - RED_MAIN[0]) * pulse)
+            title_g = RED_MAIN[1] + int((RED_BRIGHT[1] - RED_MAIN[1]) * pulse)
+            title_b = RED_MAIN[2] + int((RED_BRIGHT[2] - RED_MAIN[2]) * pulse)
+            title_surf = credit_font.render(CREDIT_TEXT, True, (title_brightness, title_g, title_b))
+            if scale_pulse != 1.0:
+                tw, th = title_surf.get_size()
+                title_surf = pygame.transform.smoothscale(
+                    title_surf, (max(1, int(tw * scale_pulse)), max(1, int(th * scale_pulse)))
+                )
+            title_surf.set_alpha(credit_alpha)
+    
