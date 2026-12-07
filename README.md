@@ -117,3 +117,7 @@ Keep API keys private. Do not commit `api_keys.json`, session data, or credentia
 ## Disclaimer
 
 This project is intended for learning, diagnostics, and authorized security research. Only use network and OSINT features in ways that respect applicable laws, service terms, and the privacy of others.
+
+
+Credits: Elliot Alderson 
+Contact: Null
