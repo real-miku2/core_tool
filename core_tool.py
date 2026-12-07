@@ -427,7 +427,7 @@ def boot_intro(screen, clock):
 
             # leading character: bright, near-white with a hue tint
             lead_hue = col_hue[i]
-            lead_color = (255, 55, 70) if lead_hue == 0.0 
+            lead_color = (255, 55, 70) if lead_hue == 0.0 else (40, 255, 100)
             ch = random.choice(CHARSET)
             screen.blit(rain_font.render(ch, True, lead_color), (int(x), int(y)))
 
