@@ -500,7 +500,295 @@ def boot_intro(screen, clock):
             title_surf.set_alpha(credit_alpha)
             screen.blit(title_surf, text_rect)
 
-            # subtitle
+                        # subtitle
             sub_hue = (hue_shift * 3) % 1.0
             sub_color = hsv(sub_hue, 0.5, 1.0)
-            sub_surf =
+            sub_surf = sub_font.render(SUBTITLE, True, sub_color)
+            sub_surf.set_alpha(credit_alpha)
+            screen.blit(sub_surf, sub_surf.get_rect(center=(WIDTH // 2, HEIGHT // 2 + 56)))
+
+            if credit_start and (pygame.time.get_ticks() - credit_start) >= CREDIT_HOLD_MS:
+                prompt_ready = True
+            if prompt_ready:
+                blink = (pygame.time.get_ticks() // 450) % 2 == 0
+                if blink:
+                    p_hue = (hue_shift * 4) % 1.0
+                    p_color = hsv(p_hue, 0.6, 1.0)
+                    prompt_surf = prompt_font.render("Press  ENTER  to continue", True, p_color)
+                    screen.blit(prompt_surf, prompt_surf.get_rect(center=(WIDTH // 2, HEIGHT // 2 + 110)))
+
+        # subtle scanlines for depth
+        scan_alpha = 18
+        for y in range(0, HEIGHT, 4):
+            pygame.draw.line(screen, (0, 0, 0, scan_alpha), (0, y), (WIDTH, y))
+
+        if exiting:
+            exit_elapsed = pygame.time.get_ticks() - exit_start
+            exit_t = min(1.0, exit_elapsed / EXIT_DURATION_MS)
+
+            # quick bright flash right as the exit kicks off, then fades out
+            flash_strength = max(0.0, 1.0 - exit_t * 3.5)
+            if flash_strength > 0:
+                flash = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+                flash.fill((255, 235, 235, int(255 * flash_strength)))
+                screen.blit(flash, (0, 0), special_flags=pygame.BLEND_RGBA_ADD)
+
+            # radial red shockwave ring expanding outward from center
+            ring_radius = int(exit_t * max(WIDTH, HEIGHT) * 0.9)
+            ring_alpha = int(200 * (1.0 - exit_t))
+            if ring_alpha > 0:
+                ring_surf = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+                pygame.draw.circle(ring_surf, (*RED_MAIN, ring_alpha),
+                                    (WIDTH // 2, HEIGHT // 2), ring_radius, width=10)
+                screen.blit(ring_surf, (0, 0), special_flags=pygame.BLEND_RGBA_ADD)
+
+            # fade everything to black as the exit progresses
+            black_alpha = int(255 * (exit_t ** 1.5))
+            if black_alpha > 0:
+                black = pygame.Surface((WIDTH, HEIGHT))
+                black.set_alpha(black_alpha)
+                black.fill((0, 0, 0))
+                screen.blit(black, (0, 0))
+
+            if exit_t >= 1.0:
+                proceed = True
+
+        pygame.display.flip()
+        # Keep the intro at the original rain animation's 60 FPS,
+        # independently of the main application's 30 FPS cap.
+        clock.tick(60)
+        if proceed:
+            break
+
+
+def green_rain_intro(screen, clock):
+    font = pygame.font.SysFont("couriernew", FONT_SIZE, bold=True)
+    small = pygame.font.SysFont("couriernew", 16, bold=True)
+    cols = WIDTH // FONT_SIZE
+    drops = [random.randint(-25, 0) for _ in range(cols)]
+    speeds = [random.uniform(0.55, 1.25) for _ in range(cols)]
+    fade = pygame.Surface((WIDTH, HEIGHT))
+    fade.set_alpha(36)
+    fade.fill(BG)
+    start = pygame.time.get_ticks()
+    while pygame.time.get_ticks() - start < 2200:
+        elapsed = pygame.time.get_ticks() - start
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return False
+            if event.type == pygame.KEYDOWN and event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                return True
+            if event.type == pygame.KEYDOWN and event.key in (pygame.K_ESCAPE, pygame.K_q):
+                return False
+        screen.blit(fade, (0, 0))
+        for i in range(cols):
+            x, y = i * FONT_SIZE, int(drops[i] * FONT_SIZE)
+            screen.blit(font.render(random.choice(string.digits), True, BRIGHT), (x, y))
+            screen.blit(font.render(random.choice(string.digits), True, MAIN), (x, y - FONT_SIZE))
+            screen.blit(font.render(random.choice(string.digits), True, DIM), (x, y - 2 * FONT_SIZE))
+            if y > HEIGHT and random.random() > 0.92:
+                drops[i] = random.randint(-12, 0)
+            else:
+                drops[i] += speeds[i]
+        prompt = small.render("[ENTER / SPACE to skip]", True, DIM)
+        screen.blit(prompt, prompt.get_rect(bottomright=(WIDTH - 16, HEIGHT - 12)))
+        pygame.display.flip()
+        clock.tick(60)
+    return True
+
+
+def draw_login(screen, fonts):
+    f, big, small = fonts
+    screen.fill(BG)
+    title = big.render("HUD TOOLKIT", True, BRIGHT)
+    screen.blit(title, title.get_rect(center=(WIDTH // 2, 170)))
+    draw_text(screen, f, "Optional username (type, then Enter) or press Enter to skip", (180, 240), DIM)
+    box = pygame.Rect(180, 285, 640, 44)
+    pygame.draw.rect(screen, MAIN, box, 2)
+    draw_text(screen, f, state["username"] + "_", (box.x + 12, box.y + 10), BRIGHT)
+    draw_text(screen, small, "No account or password is required.", (180, 350), DIM)
+
+
+def draw_hud(screen, fonts):
+    f, big, small = fonts
+    screen.fill(BG)
+    screen.blit(big.render("HUD TOOLKIT", True, BRIGHT), big.get_rect(center=(WIDTH // 2, 26)))
+    if state["username"]:
+        draw_text(screen, small, "User: " + state["username"], (WIDTH - 210, 12), MAIN)
+    names = [label("network"), label("osint"), label("utilities")]
+    for i, name in enumerate(names):
+        rect = pygame.Rect(20 + i * 325, 60, 310, 42)
+        pygame.draw.rect(screen, BRIGHT if i == state["panel"] else MAIN, rect, 2)
+        txt = f.render(name, True, BRIGHT if i == state["panel"] else MAIN)
+        screen.blit(txt, txt.get_rect(center=rect.center))
+    tools = tool_list()
+    top = 125
+    for i, (name, desc) in enumerate(tools):
+        y = top + i * 34
+        if y > HEIGHT - 70:
+            break
+        active = i == state["sel"]
+        draw_text(screen, f, ("> " if active else "  ") + name, (40, y), BRIGHT if active else MAIN)
+        draw_text(screen, small, desc, (390, y + 3), DIM if not active else MAIN)
+    draw_text(screen, small, "UP/DOWN select  TAB panel  ENTER open  F settings  ESC quit", (20, HEIGHT - 30), DIM)
+
+
+def draw_tool_screen(screen, fonts):
+    f, big, small = fonts
+    screen.fill(BG)
+    screen.blit(big.render(state["tool"] or "TOOL", True, BRIGHT), (20, 20))
+    draw_text(screen, f, "Input (type below; press Enter to run):", (20, 75), MAIN)
+    box = pygame.Rect(20, 110, WIDTH - 40, 42)
+    pygame.draw.rect(screen, MAIN, box, 2)
+    draw_text(screen, f, state["input"] + ("_" if pygame.time.get_ticks() // 500 % 2 == 0 else ""), (box.x + 10, box.y + 9), BRIGHT)
+    draw_text(screen, small, "ESC: back   ENTER: run   BACKSPACE: delete", (20, 175), DIM)
+    draw_text(screen, small, "Use only on systems and services you own or are authorized to assess.", (20, HEIGHT - 28), DIM)
+
+
+def draw_result(screen, fonts):
+    f, big, small = fonts
+    screen.fill(BG)
+    screen.blit(big.render("RESULT", True, BRIGHT), (20, 20))
+    y = 75
+    for line in state["results"]:
+        # Wrap long output to fit the window.
+        chunks = [line[i:i:1] for i in []]  # kept empty; wrapping below is character-based
+        while len(line) > 110:
+            draw_text(screen, f, line[:110], (20, y), MAIN)
+            line = line[110:]
+            y += 27
+            if y > HEIGHT - 60:
+                break
+        if y <= HEIGHT - 60:
+            draw_text(screen, f, line, (20, y), MAIN)
+            y += 27
+    draw_text(screen, small, "ENTER / ESC: return", (20, HEIGHT - 28), DIM)
+
+
+def draw_settings(screen, fonts):
+    f, big, small = fonts
+    screen.fill(BG)
+    screen.blit(big.render(label("settings"), True, BRIGHT), (20, 50))
+    options = [label("theme"), label("language")]
+    values = [state["theme"].upper(), state["language"]]
+    for i, option in enumerate(options):
+        active = i == state["settings_sel"]
+        suffix = " : " + values[i] if values[i] else ""
+        draw_text(screen, f, ("> " if active else "  ") + option + suffix, (40, 130 + i * 50), BRIGHT if active else MAIN)
+    draw_text(screen, small, "UP/DOWN select   LEFT/RIGHT change   ENTER change   ESC back", (20, HEIGHT - 45), DIM)
+
+
+def change_setting(direction):
+    selected = state["settings_sel"]
+    if selected == 0:
+        themes = list(THEMES)
+        idx = themes.index(state["theme"])
+        state["theme"] = themes[(idx + direction) % len(themes)]
+        apply_theme()
+    elif selected == 1:
+        idx = LANGUAGES.index(state["language"])
+        state["language"] = LANGUAGES[(idx + direction) % len(LANGUAGES)]
+
+
+def main():
+    pygame.init()
+    pygame.display.set_caption("Core Tools | Elliot Alderson")
+    screen = pygame.display.set_mode((WIDTH, HEIGHT))
+    try:
+        intro_audio = os.path.join(os.path.dirname(os.path.abspath(__file__)), "core_intro.wav")
+        if os.path.isfile(intro_audio):
+            if not pygame.mixer.get_init():
+                pygame.mixer.init()
+            pygame.mixer.music.load(intro_audio)
+            pygame.mixer.music.play()
+    except (pygame.error, OSError):
+        # Audio is optional; the visual intro and application still run silently.
+        pass
+    clock = pygame.time.Clock()
+    fonts = (
+        pygame.font.SysFont("consolas", 20),
+        pygame.font.SysFont("consolas", 34, bold=True),
+        pygame.font.SysFont("consolas", 15),
+    )
+    boot_intro(screen, clock)
+    state["mode"] = "login"
+    running = True
+    while running:
+        update_theme()
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
+            elif event.type == pygame.KEYDOWN:
+                key = event.key
+                if state["mode"] == "login":
+                    if key == pygame.K_ESCAPE:
+                        running = False
+                    elif key == pygame.K_RETURN:
+                        state["mode"] = "hud"
+                    elif key == pygame.K_BACKSPACE:
+                        state["username"] = state["username"][:-1]
+                    elif event.unicode and event.unicode.isprintable():
+                        if len(state["username"]) < 24:
+                            state["username"] += event.unicode
+                elif state["mode"] == "hud":
+                    if state["settings"]:
+                        if key == pygame.K_ESCAPE:
+                            state["settings"] = False
+                        elif key == pygame.K_UP:
+                            state["settings_sel"] = (state["settings_sel"] - 1) % 2
+                        elif key == pygame.K_DOWN:
+                            state["settings_sel"] = (state["settings_sel"] + 1) % 2
+                        elif key == pygame.K_LEFT:
+                            change_setting(-1)
+                        elif key == pygame.K_RIGHT or key == pygame.K_RETURN:
+                            change_setting(1)
+                    elif key == pygame.K_ESCAPE:
+                        running = False
+                    elif key == pygame.K_f:
+                        state["settings"] = True
+                    elif key == pygame.K_TAB:
+                        state["panel"] = (state["panel"] + 1) % 3
+                        state["sel"] = min(state["sel"], len(tool_list()) - 1)
+                    elif key == pygame.K_UP:
+                        state["sel"] = (state["sel"] - 1) % len(tool_list())
+                    elif key == pygame.K_DOWN:
+                        state["sel"] = (state["sel"] + 1) % len(tool_list())
+                    elif key == pygame.K_RETURN:
+                        state["tool"] = current_tool_name()
+                        state["input"] = ""
+                        state["results"] = []
+                        if state["tool"] == "Local Network Info" or state["tool"] == "Public IP Lookup":
+                            run_selected()
+                        else:
+                            state["mode"] = "tool"
+                elif state["mode"] == "tool":
+                    if key == pygame.K_ESCAPE:
+                        state["mode"] = "hud"
+                    elif key == pygame.K_RETURN:
+                        run_selected()
+                    elif key == pygame.K_BACKSPACE:
+                        state["input"] = state["input"][:-1]
+                    elif event.unicode and event.unicode.isprintable():
+                        if len(state["input"]) < 240:
+                            state["input"] += event.unicode
+                elif state["mode"] == "result":
+                    if key in (pygame.K_ESCAPE, pygame.K_RETURN):
+                        state["mode"] = "hud"
+        if state["mode"] == "login":
+            draw_login(screen, fonts)
+        elif state["mode"] == "hud":
+            if state["settings"]:
+                draw_settings(screen, fonts)
+            else:
+                draw_hud(screen, fonts)
+        elif state["mode"] == "tool":
+            draw_tool_screen(screen, fonts)
+        elif state["mode"] == "result":
+            draw_result(screen, fonts)
+        pygame.display.flip()
+        clock.tick(FPS)
+    pygame.quit()
+
+
+if __name__ == "__main__":
+    main()
