@@ -1,503 +1,506 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Elliot Alderson // Core Tools — Login + Matrix Boot + HUD + Network/OSINT/Utilities
-Run: python3 core_tool.py
-Deps: pip install pygame dnspython (optional: pyttsx3, scapy)
+Core Tools — Matrix-inspired Pygame HUD with basic network diagnostics,
+passive OSINT lookups, and text utilities.
+
+Run:
+    python core_tool.py
+
+Dependency:
+    python -m pip install -r requirements.txt
+
+Audio is optional: place core_intro.wav beside this script.
 """
+
+import base64
+import codecs
+import colorsys
+import hashlib
+import json
 import os
+import platform
+import random
 import re
+import socket
 import sys
 import ssl
-import json
+import string
 import time
-import base64
-import random
-import socket
-import shutil
-import codecs
-import hashlib
-import colorsys
-import ipaddress
-import threading
-import subprocess
-import urllib.parse
 import urllib.error
+import urllib.parse
 import urllib.request
-from queue import Queue
 from datetime import datetime, timezone
+
 import pygame
 
 WIDTH, HEIGHT = 1000, 650
-FONT_SIZE = 20
 FPS = 30
-RAIN_DURATION_MS = 2600
-EXIT_DURATION_MS = 800
-
-BG_COLOR = (0, 0, 0)
-RED_BRIGHT = (255, 70, 90)
-RED_MAIN = (255, 0, 51)
-RED_DIM = (90, 0, 20)
+FONT_SIZE = 20
+BG = (0, 0, 0)
+BRIGHT = (140, 255, 165)
+MAIN = (0, 210, 85)
+DIM = (0, 75, 30)
 WHITE = (255, 255, 255)
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-API_FILE = os.path.join(BASE_DIR, "api_keys.json")
-WIFI_WORDLIST = os.path.join(BASE_DIR, "BIG-WPA-LIST-2")
-
-DEFAULT_API = {
-    "virustotal": "",
-    "abstract_email": "",
-    "abuseipdb": "",
-    "urlscan": "",
-    "numverify": "",
-}
-
-
-def load_keys():
-    data = dict(DEFAULT_API)
-    if os.path.exists(API_FILE):
-        try:
-            with open(API_FILE, "r", encoding="utf-8") as f:
-                loaded = json.load(f)
-                if isinstance(loaded, dict):
-                    data.update(loaded)
-        except Exception:
-            pass
-    return data
-
-
-API = load_keys()
-
-
-def save_keys():
-    try:
-        with open(API_FILE, "w", encoding="utf-8") as f:
-            json.dump(API, f, indent=2)
-    except Exception:
-        pass
-
-
-def play_login_voice_async(phrase="Elliot Alderson Core Tools"):
-    """Optional TTS sound hook; safely no-ops if pyttsx3 is unavailable."""
-    def _worker():
-        try:
-            import pyttsx3
-            engine = pyttsx3.init()
-            engine.setProperty("rate", 145)
-            engine.setProperty("volume", 0.9)
-            engine.say(phrase)
-            engine.runAndWait()
-        except Exception:
-            pass
-
-    threading.Thread(target=_worker, daemon=True).start()
-
-
 THEMES = {
-    "default": ((255, 70, 90), (255, 0, 51), (90, 0, 20)),
-    "red": ((255, 70, 90), (255, 0, 51), (90, 0, 20)),
-    "blue": ((90, 190, 255), (0, 115, 255), (0, 35, 90)),
-    "green": ((100, 255, 150), (0, 190, 85), (0, 65, 30)),
-    "yellow": ((255, 235, 100), (245, 190, 0), (100, 75, 0)),
-    "rainbow": ((255, 70, 90), (255, 0, 51), (90, 0, 20)),
+    "green": ((140, 255, 165), (0, 210, 85), (0, 75, 30)),
+    "red": ((255, 95, 110), (225, 20, 50), (85, 0, 20)),
+    "blue": ((110, 205, 255), (0, 130, 255), (0, 45, 95)),
+    "yellow": ((255, 240, 120), (235, 185, 0), (95, 70, 0)),
+    "rainbow": ((140, 255, 165), (0, 210, 85), (0, 75, 30)),
 }
-
 LANGUAGES = ["English", "Italiano", "Русский", "Polski", "Español", "Français"]
-
 UI_TEXT = {
-    "English": {
-        "settings": "SETTINGS", "theme": "Theme", "language": "Language",
-        "back": "ESC: back", "hint": "UP/DOWN: select   LEFT/RIGHT: change   ENTER: toggle",
-        "network": "NETWORK", "osint": "OSINT", "utilities": "UTILITIES",
-    },
-    "Italiano": {
-        "settings": "IMPOSTAZIONI", "theme": "Tema", "language": "Lingua",
-        "back": "ESC: indietro", "hint": "SU/GIU: seleziona   SINISTRA/DESTRA: cambia   INVIO: cambia",
-        "network": "RETE", "osint": "OSINT", "utilities": "STRUMENTI",
-    },
-    "Русский": {
-        "settings": "НАСТРОЙКИ", "theme": "Тема", "language": "Язык",
-        "back": "ESC: назад", "hint": "ВВЕРХ/ВНИЗ: выбор   ВЛЕВО/ВПРАВО: изменить",
-        "network": "СЕТЬ", "osint": "OSINT", "utilities": "УТИЛИТЫ",
-    },
-    "Polski": {
-        "settings": "USTAWIENIA", "theme": "Motyw", "language": "Język",
-        "back": "ESC: wstecz", "hint": "GÓRA/DÓŁ: wybierz   LEWO/PRAWO: zmień",
-        "network": "SIEĆ", "osint": "OSINT", "utilities": "NARZĘDZIA",
-    },
-    "Español": {
-        "settings": "AJUSTES", "theme": "Tema", "language": "Idioma",
-        "back": "ESC: volver", "hint": "ARRIBA/ABAJO: elegir   IZQ./DER.: cambiar",
-        "network": "RED", "osint": "OSINT", "utilities": "UTILIDADES",
-    },
-    "Français": {
-        "settings": "PARAMÈTRES", "theme": "Thème", "language": "Langue",
-        "back": "ESC : retour", "hint": "HAUT/BAS : choisir   GAUCHE/DROITE : modifier",
-        "network": "RÉSEAU", "osint": "OSINT", "utilities": "OUTILS",
-    },
+    "English": {"settings": "SETTINGS", "theme": "Theme", "language": "Language", "back": "ESC: back", "hint": "UP/DOWN: select   LEFT/RIGHT: change   ENTER: open",
+               "network": "NETWORK", "osint": "OSINT", "utilities": "UTILITIES"},
+    "Italiano": {"settings": "IMPOSTAZIONI", "theme": "Tema", "language": "Lingua", "back": "ESC: indietro", "hint": "SU/GIU: seleziona   SINISTRA/DESTRA: cambia   INVIO: apri",
+                 "network": "RETE", "osint": "OSINT", "utilities": "STRUMENTI"},
+    "Русский": {"settings": "НАСТРОЙКИ", "theme": "Тема", "language": "Язык", "back": "ESC: назад", "hint": "ВВЕРХ/ВНИЗ: выбор   ВЛЕВО/ВПРАВО: изменить   ENTER: открыть",
+                "network": "СЕТЬ", "osint": "OSINT", "utilities": "УТИЛИТЫ"},
+    "Polski": {"settings": "USTAWIENIA", "theme": "Motyw", "language": "Język", "back": "ESC: wstecz", "hint": "GÓRA/DÓŁ: wybierz   LEWO/PRAWO: zmień   ENTER: otwórz",
+               "network": "SIEĆ", "osint": "OSINT", "utilities": "NARZĘDZIA"},
+    "Español": {"settings": "AJUSTES", "theme": "Tema", "language": "Idioma", "back": "ESC: volver", "hint": "ARRIBA/ABAJO: elegir   IZQ./DER.: cambiar   ENTER: abrir",
+                "network": "RED", "osint": "OSINT", "utilities": "UTILIDADES"},
+    "Français": {"settings": "PARAMÈTRES", "theme": "Thème", "language": "Langue", "back": "ESC : retour", "hint": "HAUT/BAS : choisir   GAUCHE/DROITE : modifier   ENTRÉE : ouvrir",
+                 "network": "RÉSEAU", "osint": "OSINT", "utilities": "OUTILS"},
 }
 
 NETWORK_TOOLS = [
-    ("Network Scan",            "scan subnet hosts"),
-    ("Device Discovery",        "ARP / mDNS / SSDP sweep"),
-    ("Traffic Analysis",        "sniff & parse packets"),
-    ("Stress Testing",          "controlled load / rate probe"),
-    ("Netcat / Socat",          "raw TCP/UDP relay & listener"),
-    ("Brute WiFi",              "WPA handshake / wordlist runner"),
-    ("Vuln Scanners",           "port & service banner probing"),
-    ("Local Network Info",      "local IP and hostname details"),
-    ("TCP Latency Probe",       "single-connection response timing"),
-    ("Traceroute",              "trace the route to a host"),
-    ("Gateway Discovery",       "show the system default gateway"),
-    ("DDoS Load Test",          "multi-thread TCP load test"),
-    ("Public IP Lookup",        "public egress IP and ASN metadata"),
-    ("DNS Record Lookup",       "resolve A, AAAA, MX, NS and TXT records"),
-    ("HTTP Reachability",       "check HTTP status, redirects and response time"),
-    ("TCP Port Check",          "check one TCP port on an authorized host"),
+    ("Local Network Info", "Show hostname and local IP"),
+    ("DNS Lookup", "Resolve a domain name"),
+    ("HTTP Reachability", "Check HTTP response and latency"),
+    ("TCP Port Check", "Check one host and one port"),
+    ("TLS Certificate", "Inspect a site's certificate"),
+    ("Public IP Lookup", "Check public egress IP"),
 ]
-
 OSINT_TOOLS = [
-    ("Domain / DNS / Web Infra", "DNS resolution, IP, reverse & web check"),
-    ("People / Username / Social", "handle & profile correlation"),
-    ("Discord Lookup by ID",       "Discord snowflake / account creation info"),
-    ("Creds & Breaches",          "leaked credential lookup"),
-    ("VirusTotal",               "file / URL / hash reputation"),
-    ("Abstract Email",           "email validation & risk"),
-    ("AbuseIPDB",                "IP reputation & reports"),
-    ("URLScan",                  "webpage scan & screenshot"),
-    ("NumVerify",                "phone number validation"),
-    ("HTTP Security Headers",    "audit common browser security headers"),
-    ("RDAP Domain Lookup",       "domain registration metadata"),
-    ("SPF / DMARC Audit",        "email-domain anti-spoofing records"),
-    ("DNSSEC Check",             "inspect DNSSEC DNSKEY and DS records"),
-    ("TLS Certificate Inspector", "inspect a host TLS certificate"),
-    ("Certificate Transparency", "search public TLS certificate records"),
+    ("Domain / DNS Info", "Resolve domain and inspect web response"),
+    ("RDAP Domain Lookup", "Public domain registration data"),
+    ("HTTP Security Headers", "Inspect common response headers"),
+    ("Discord ID Decoder", "Decode timestamp from a snowflake ID"),
+    ("URL Parser", "Parse a URL into components"),
 ]
-
 UTILITIES = [
-    ("Base64 Encode", "text -> base64"), ("Base64 Decode", "base64 -> text"),
-    ("Base32 Encode", "text -> base32"), ("Base32 Decode", "base32 -> text"),
-    ("Hex Encode", "text -> hex"), ("Hex Decode", "hex -> text"),
-    ("URL Encode", "text -> url-encoded"), ("URL Decode", "url-encoded -> text"),
-    ("MD5 Hash", "text -> md5"), ("SHA256 Hash", "text -> sha256"),
-    ("ROT13", "rotate 13"), ("Reverse String", "reverse text"),
-    ("Password Strength", "score a password"), ("Char / Word Count", "count chars/words/lines"),
+    ("Base64 Encode", "Text to Base64"),
+    ("Base64 Decode", "Base64 to text"),
+    ("Base32 Encode", "Text to Base32"),
+    ("Base32 Decode", "Base32 to text"),
+    ("Hex Encode", "Text to hexadecimal"),
+    ("Hex Decode", "Hexadecimal to text"),
+    ("URL Encode", "Text to URL encoding"),
+    ("URL Decode", "URL encoding to text"),
+    ("MD5 Hash", "Text to MD5 digest"),
+    ("SHA256 Hash", "Text to SHA-256 digest"),
+    ("ROT13", "Rotate letters by 13"),
+    ("Reverse String", "Reverse text"),
+    ("Password Strength", "Basic password estimate"),
+    ("Char / Word Count", "Count characters, words, lines"),
 ]
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+SESSION_FILE = os.path.join(BASE_DIR, "session.json")
 state = {
-    "mode": "login",
-    "login_user": "elliot",
-    "login_key": "",
-    "login_field": 0,
-    "login_msg": "ENTER OPERATOR HANDLE & ACCESS KEY (ENTER TO LOGIN)",
-    "login_voiced": False,
-    "tool": None,
-    "util_sel": 0,
-    "tool_start": 0,
-    "tool_done": False,
-    "tool_results": [],
-    "tool_status": "",
-    "util_input": "",
-    "util_output": "",
-    "util_ran": False,
-    "panel": 0,
-    "sel": 0,
-    "scroll": 0,
-    "running_thread": None,
-    "input_prompt": None,
-    "input_value": "",
-    "input_active": False,
-    "input_fields": [],
-    "input_field_idx": 0,
-    "multi_input": False,
-    "_pending": None,
-    "theme": "default",
-    "language": "English",
-    "settings_sel": 0,
-    "panel_scroll": [0, 0],
+    "mode": "intro", "username": "", "panel": 0, "sel": 0,
+    "tool": None, "input": "", "results": [], "theme": "green",
+    "language": "English", "settings_sel": 0, "settings": False,
+    "rainbow_hue": 0.0,
 }
+BRIGHT, MAIN, DIM = THEMES["green"]
 
 
 def apply_theme():
-    global RED_BRIGHT, RED_MAIN, RED_DIM
-    RED_BRIGHT, RED_MAIN, RED_DIM = THEMES.get(state["theme"], THEMES["default"])
+    global BRIGHT, MAIN, DIM
+    BRIGHT, MAIN, DIM = THEMES.get(state["theme"], THEMES["green"])
 
 
-def update_theme_colors():
-    global RED_BRIGHT, RED_MAIN, RED_DIM
+def update_theme():
     if state["theme"] != "rainbow":
         return
-    hue = (time.time() * 0.22) % 1.0
-    r, g, b = colorsys.hsv_to_rgb(hue, 0.78, 1.0)
-    RED_BRIGHT = (int(r * 255), int(g * 255), int(b * 255))
-    r, g, b = colorsys.hsv_to_rgb((hue + 0.035) % 1.0, 1.0, 0.82)
-    RED_MAIN = (int(r * 255), int(g * 255), int(b * 255))
-    r, g, b = colorsys.hsv_to_rgb((hue + 0.035) % 1.0, 0.9, 0.34)
-    RED_DIM = (int(r * 255), int(g * 255), int(b * 255))
+    hue = (time.time() * 0.2) % 1.0
+    r, g, b = colorsys.hsv_to_rgb(hue, 0.75, 1.0)
+    BRIGHT = (int(r * 255), int(g * 255), int(b * 255))
+    r, g, b = colorsys.hsv_to_rgb((hue + 0.04) % 1.0, 1.0, 0.82)
+    MAIN = (int(r * 255), int(g * 255), int(b * 255))
+    r, g, b = colorsys.hsv_to_rgb((hue + 0.04) % 1.0, 0.9, 0.35)
+    DIM = (int(r * 255), int(g * 255), int(b * 255))
 
 
-def ui_label(key):
+def label(key):
     return UI_TEXT.get(state["language"], UI_TEXT["English"]).get(key, key)
 
 
-def draw_login_screen(screen, fonts):
-    f, big, small = fonts
-    if not state["login_voiced"]:
-        state["login_voiced"] = True
-        play_login_voice_async("Elliot Alderson Core Tools")
+def safe_url(value):
+    value = value.strip()
+    if not value:
+        raise ValueError("Enter a host or URL.")
+    if "://" not in value:
+        value = "https://" + value
+    parsed = urllib.parse.urlparse(value)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("Use a valid http:// or https:// URL.")
+    return value, parsed
 
-    screen.fill((5, 5, 8))
-    # Subtle animated glitch scan bar
-    bar_y = int((time.time() * 140) % HEIGHT)
-    pygame.draw.rect(screen, RED_DIM, pygame.Rect(0, bar_y, WIDTH, 4))
 
-    box = pygame.Rect(WIDTH // 2 - 280, HEIGHT // 2 - 165, 560, 330)
-    pygame.draw.rect(screen, RED_MAIN, box, 2)
+def http_request(url, method="GET", timeout=8):
+    req = urllib.request.Request(url, method=method, headers={"User-Agent": "HUD-Toolkit/1.0"})
+    started = time.perf_counter()
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        elapsed = (time.perf_counter() - started) * 1000
+        return response.status, response.headers, elapsed, response.geturl()
 
-    title = big.render("ELLIOT ALDERSON // CORE TOOLS", True, RED_BRIGHT)
-    screen.blit(title, title.get_rect(center=(WIDTH // 2, box.y + 38)))
 
-    sub = small.render("AUTHENTICATION REQUIRED", True, RED_MAIN)
-    screen.blit(sub, sub.get_rect(center=(WIDTH // 2, box.y + 68)))
+def local_network_info():
+    host = socket.gethostname()
+    try:
+        local_ip = socket.gethostbyname(host)
+    except OSError:
+        local_ip = "Unavailable"
+    return [f"Hostname: {host}", f"Platform: {platform.platform()}", f"Local IP: {local_ip}"]
 
-    cursor = "|" if (pygame.time.get_ticks() // 450) % 2 == 0 else ""
-    fields = [
-        ("OPERATOR", state["login_user"] or "elliot", False),
-        ("ACCESS KEY", "*" * len(state["login_key"]), True),
-    ]
 
-    fy = box.y + 98
-    for idx, (lbl, shown, _) in enumerate(fields):
-        active = state["login_field"] == idx
-        screen.blit(small.render(lbl, True, RED_BRIGHT if active else RED_MAIN), (box.x + 40, fy))
-        inp_rect = pygame.Rect(box.x + 40, fy + 20, box.width - 80, 32)
-        pygame.draw.rect(screen, RED_BRIGHT if active else RED_MAIN, inp_rect, 2)
-        txt = shown + (cursor if active else "")
-        screen.blit(f.render(txt, True, WHITE if active else RED_MAIN), (inp_rect.x + 10, inp_rect.y + 6))
-        fy += 68
+def dns_lookup(value):
+    host = value.strip().split("/")[0]
+    if not host:
+        raise ValueError("Enter a domain name.")
+    results = sorted({item[4][0] for item in socket.getaddrinfo(host, None)})
+    return [f"Host: {host}", *[f"Address: {addr}" for addr in results]]
 
-    status_surf = small.render(state["login_msg"], True, RED_BRIGHT)
-    screen.blit(status_surf, status_surf.get_rect(center=(WIDTH // 2, box.bottom - 52)))
 
-    help_surf = small.render("[TAB] switch field   [ENTER] login   [ESC] quit", True, RED_DIM)
-    screen.blit(help_surf, help_surf.get_rect(center=(WIDTH // 2, box.bottom - 24)))
+def http_reachability(value):
+    url, parsed = safe_url(value)
+    status, headers, elapsed, final_url = http_request(url, "HEAD")
+    return [f"URL: {url}", f"Final URL: {final_url}", f"HTTP status: {status}", f"Latency: {elapsed:.1f} ms"]
+
+
+def tcp_port_check(value):
+    parts = value.strip().rsplit(":", 1)
+    if len(parts) != 2:
+        raise ValueError("Enter host:port (example: localhost:80).")
+    host, port_text = parts
+    port = int(port_text)
+    if not 1 <= port <= 65535:
+        raise ValueError("Port must be between 1 and 65535.")
+    started = time.perf_counter()
+    with socket.create_connection((host.strip(), port), timeout=4):
+        elapsed = (time.perf_counter() - started) * 1000
+    return [f"Host: {host}", f"Port: {port}", f"Connection: reachable", f"Latency: {elapsed:.1f} ms"]
+
+
+def tls_certificate(value):
+    _, parsed = safe_url(value)
+    host = parsed.hostname
+    port = parsed.port or 443
+    context = ssl.create_default_context()
+    with socket.create_connection((host, port), timeout=8) as sock:
+        with context.wrap_socket(sock, server_hostname=host) as secure:
+            cert = secure.getpeercert()
+            cipher = secure.cipher()
+    subject = cert.get("subject", ())
+    issuer = cert.get("issuer", ())
+    return [f"Host: {host}:{port}", f"TLS: {secure.version()}",
+            f"Cipher: {cipher[0] if cipher else 'unknown'}",
+            f"Subject: {subject}", f"Issuer: {issuer}",
+            f"Expires: {cert.get('notAfter', 'unknown')}"]
+
+
+def public_ip_lookup():
+    request = urllib.request.Request("https://api.ipify.org", headers={"User-Agent": "HUD-Toolkit/1.0"})
+    with urllib.request.urlopen(request, timeout=8) as response:
+        ip = response.read(128).decode("utf-8", "replace").strip()
+    return [f"Public IP: {ip}", "Only your public egress IP was requested."]
+
+
+def domain_info(value):
+    host = value.strip().split("/")[0]
+    if not host:
+        raise ValueError("Enter a domain.")
+    lines = [f"Domain: {host}"]
+    try:
+        lines.extend(dns_lookup(host))
+    except Exception as exc:
+        lines.append(f"DNS: {exc}")
+    try:
+        status, headers, elapsed, final_url = http_request("https://" + host, "HEAD")
+        lines.extend([f"HTTPS status: {status}", f"Response time: {elapsed:.1f} ms", f"Final URL: {final_url}"])
+    except Exception as exc:
+        lines.append(f"HTTPS: {exc}")
+    return lines
+
+
+def rdap_lookup(value):
+    domain = value.strip().lower()
+    if not re.fullmatch(r"[a-z0-9.-]+\.[a-z]{2,}", domain):
+        raise ValueError("Enter a domain name, such as example.com.")
+    url = "https://rdap.org/domain/" + urllib.parse.quote(domain)
+    req = urllib.request.Request(url, headers={"User-Agent": "HUD-Toolkit/1.0"})
+    with urllib.request.urlopen(req, timeout=10) as response:
+        data = json.loads(response.read().decode("utf-8", "replace"))
+    lines = [f"Domain: {data.get('ldhName', domain)}", f"Status: {', '.join(data.get('status', [])) or 'unknown'}"]
+    for event in data.get("events", []):
+        lines.append(f"{event.get('eventAction', 'Event')}: {event.get('eventDate', '')}")
+    nameservers = [ns.get("ldhName", "") for ns in data.get("nameservers", [])]
+    lines.extend([f"Nameserver: {ns}" for ns in nameservers[:8]])
+    return lines
+
+
+def security_headers(value):
+    url, _ = safe_url(value)
+    status, headers, elapsed, final_url = http_request(url, "HEAD")
+    wanted = ["Strict-Transport-Security", "Content-Security-Policy", "X-Content-Type-Options",
+              "X-Frame-Options", "Referrer-Policy", "Permissions-Policy"]
+    lines = [f"URL: {final_url}", f"HTTP status: {status}", f"Response time: {elapsed:.1f} ms"]
+    for name in wanted:
+        lines.append(f"{name}: {headers.get(name, 'Not present')}")
+    return lines
+
+
+def discord_id_decode(value):
+    snowflake = int(value.strip())
+    if snowflake < 0:
+        raise ValueError("ID must be a positive integer.")
+    timestamp_ms = (snowflake >> 22) + 1420070400000
+    dt = datetime.fromtimestamp(timestamp_ms / 1000, tz=timezone.utc)
+    return [f"Created (UTC): {dt.isoformat()}", f"Timestamp: {timestamp_ms} ms"]
+
+
+def url_parse(value):
+    url, parsed = safe_url(value)
+    return [f"Scheme: {parsed.scheme}", f"Host: {parsed.hostname}", f"Port: {parsed.port or 'default'}",
+            f"Path: {parsed.path or '/'}", f"Query: {parsed.query or '(none)'}",
+            f"Fragment: {parsed.fragment or '(none)'}"]
+
+
+def utility(name, value):
+    raw = value.encode("utf-8")
+    if name == "Base64 Encode":
+        result = base64.b64encode(raw).decode()
+    elif name == "Base64 Decode":
+        result = base64.b64decode(value, validate=True).decode("utf-8", "replace")
+    elif name == "Base32 Encode":
+        result = base64.b32encode(raw).decode()
+    elif name == "Base32 Decode":
+        result = base64.b32decode(value, casefold=True).decode("utf-8", "replace")
+    elif name == "Hex Encode":
+        result = raw.hex()
+    elif name == "Hex Decode":
+        result = bytes.fromhex(value).decode("utf-8", "replace")
+    elif name == "URL Encode":
+        result = urllib.parse.quote(value, safe="")
+    elif name == "URL Decode":
+        result = urllib.parse.unquote(value)
+    elif name == "MD5 Hash":
+        result = hashlib.md5(raw).hexdigest()
+    elif name == "SHA256 Hash":
+        result = hashlib.sha256(raw).hexdigest()
+    elif name == "ROT13":
+        result = codecs.encode(value, "rot_13")
+    elif name == "Reverse String":
+        result = value[::-1]
+    elif name == "Password Strength":
+        score = 0
+        score += len(value) >= 12
+        score += any(c.islower() for c in value)
+        score += any(c.isupper() for c in value)
+        score += any(c.isdigit() for c in value)
+        score += any(c in string.punctuation for c in value)
+        rating = ["Very weak", "Weak", "Fair", "Fair", "Good", "Strong"][score]
+        result = f"Basic estimate: {rating} ({score}/5 checks). Avoid reusing passwords."
+    elif name == "Char / Word Count":
+        result = f"Characters: {len(value)}\\nWords: {len(value.split())}\\nLines: {len(value.splitlines()) or 1}"
+    else:
+        result = "Unknown utility."
+    return [result]
+
+
+TOOL_FUNCS = {
+    "Local Network Info": lambda v: local_network_info(),
+    "DNS Lookup": dns_lookup,
+    "HTTP Reachability": http_reachability,
+    "TCP Port Check": tcp_port_check,
+    "TLS Certificate": tls_certificate,
+    "Public IP Lookup": lambda v: public_ip_lookup(),
+    "Domain / DNS Info": domain_info,
+    "RDAP Domain Lookup": rdap_lookup,
+    "HTTP Security Headers": security_headers,
+    "Discord ID Decoder": discord_id_decode,
+    "URL Parser": url_parse,
+}
+
+
+def tool_list():
+    if state["panel"] == 0:
+        return NETWORK_TOOLS
+    if state["panel"] == 1:
+        return OSINT_TOOLS
+    return UTILITIES
+
+
+def current_tool_name():
+    tools = tool_list()
+    return tools[state["sel"]][0] if tools else ""
+
+
+def run_selected():
+    name = state["tool"]
+    try:
+        if name in TOOL_FUNCS:
+            output = TOOL_FUNCS[name](state["input"])
+        else:
+            output = utility(name, state["input"])
+        state["results"] = [str(line) for line in output]
+    except Exception as exc:
+        state["results"] = [f"Error: {exc}"]
+    state["mode"] = "result"
+
+
+def draw_text(screen, font, text, pos, color=MAIN):
+    screen.blit(font.render(str(text), True, color), pos)
+
 
 
 def boot_intro(screen, clock):
-    import math
-    RAIN_DURATION_MS_LOCAL = RAIN_DURATION_MS
-    EXIT_DURATION_MS_LOCAL = EXIT_DURATION_MS
-    INTRO_BG = (4, 2, 10)
+    import math, colorsys
+    RAIN_DURATION_MS = 3400
+    CREDIT_HOLD_MS = 2600
+    EXIT_DURATION_MS = 900
+    BG_COLOR = (4, 2, 10)
+    RED_MAIN = (255, 25, 45)
+    RED_BRIGHT = (255, 110, 120)
+    CREDIT_TEXT = "CORE TOOLS"
+    SUBTITLE = "Elliot Alderson ™ 2026 | All Rights Reserved"
 
     def hsv(h, s, v):
         r, g, b = colorsys.hsv_to_rgb(h % 1.0, s, v)
         return int(r * 255), int(g * 255), int(b * 255)
-
     rain_font = pygame.font.SysFont("couriernew", FONT_SIZE, bold=True)
-    title_font = pygame.font.SysFont("couriernew", 64, bold=True)
+    credit_font = pygame.font.SysFont("georgia", 78, italic=True, bold=True)
     sub_font = pygame.font.SysFont("couriernew", 20, bold=True)
     prompt_font = pygame.font.SysFont("couriernew", 22, bold=True)
 
-    charset = "01" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ#$%&*<>/\\"
-    cols = max(1, WIDTH // FONT_SIZE)
+    CHARSET = (
+        "日ﾊﾐﾋｰｳｼﾅﾓﾆｻﾜﾂｵﾘｱﾎﾃﾏｹﾒｴｶｷﾑﾕﾗｾﾈｽﾀﾇﾍ"
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#$%&*<>/\\"
+    )
+    cols = WIDTH // FONT_SIZE
     drops = [random.randint(-30, 0) for _ in range(cols)]
+    # each column gets its own hue so the rain is multicolored, not monochrome
     col_hue = [random.random() for _ in range(cols)]
     col_speed = [random.uniform(0.6, 1.3) for _ in range(cols)]
 
     fade_surface = pygame.Surface((WIDTH, HEIGHT))
     fade_surface.set_alpha(34)
-    fade_surface.fill(INTRO_BG)
+    fade_surface.fill(BG_COLOR)
 
     start_ticks = pygame.time.get_ticks()
-    show_banner = False
-    banner_alpha = 0
+    show_credit = False
+    credit_alpha = 0
     pulse_t = 0.0
     hue_shift = 0.0
+    credit_start = None
+    prompt_ready = False
+    proceed = False
     exiting = False
     exit_start = None
 
     while True:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
-                pygame.quit()
-                sys.exit()
+                pygame.quit(); sys.exit()
             elif event.type == pygame.KEYDOWN:
                 if event.key in (pygame.K_ESCAPE, pygame.K_q):
-                    pygame.quit()
-                    sys.exit()
+                    pygame.quit(); sys.exit()
                 elif event.key == pygame.K_SPACE:
-                    show_banner = True
-                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER) and not exiting:
+                    show_credit = True
+                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER) and prompt_ready and not exiting:
                     exiting = True
                     exit_start = pygame.time.get_ticks()
 
-        if pygame.time.get_ticks() - start_ticks > RAIN_DURATION_MS_LOCAL:
-            show_banner = True
+        elapsed = pygame.time.get_ticks() - start_ticks
+        if elapsed > RAIN_DURATION_MS:
+            show_credit = True
+        if show_credit and credit_start is None:
+            credit_start = pygame.time.get_ticks()
 
         hue_shift += 0.0016
+
+        # trail fade (slightly tinted so trails pick up a faint color wash)
         screen.blit(fade_surface, (0, 0))
 
+        step_chance = 0.035 if show_credit else 0.09
         speed_mult = 1.0
-        if exiting and exit_start is not None:
-            speed_mult = 1.0 + 3.0 * min(1.0, (pygame.time.get_ticks() - exit_start) / EXIT_DURATION_MS_LOCAL)
-
+        if exiting:
+            speed_mult = 1.0 + 3.0 * min(1.0, (pygame.time.get_ticks() - exit_start) / EXIT_DURATION_MS)
         for i in range(cols):
             x = i * FONT_SIZE
             y = drops[i] * FONT_SIZE
-            lead_color = hsv((col_hue[i] + hue_shift) % 1.0, 0.35, 1.0)
-            screen.blit(rain_font.render(random.choice(charset), True, lead_color), (x, y))
 
+            # leading character: bright, near-white with a hue tint
+            lead_hue = (col_hue[i] + hue_shift) % 1.0
+            lead_color = hsv(lead_hue, 0.35, 1.0)
+            ch = random.choice(CHARSET)
+            screen.blit(rain_font.render(ch, True, lead_color), (x, y))
+
+            # trailing character behind it: fully saturated color
             trail_hue = (col_hue[i] + hue_shift + 0.02) % 1.0
-            screen.blit(rain_font.render(random.choice(charset), True, hsv(trail_hue, 0.95, 0.9)), (x, y - FONT_SIZE))
-            screen.blit(rain_font.render(random.choice(charset), True, hsv(trail_hue, 0.9, 0.35)), (x, y - 2 * FONT_SIZE))
+            trail_color = hsv(trail_hue, 0.95, 0.9)
+            screen.blit(rain_font.render(random.choice(CHARSET), True, trail_color), (x, y - FONT_SIZE))
 
-            if y > HEIGHT and random.random() > 0.94:
+            # second trailing glyph, dimmer, same hue family
+            dim_color = hsv(trail_hue, 0.9, 0.35)
+            screen.blit(rain_font.render(random.choice(CHARSET), True, dim_color), (x, y - 2 * FONT_SIZE))
+
+            if y > HEIGHT and random.random() > (1 - step_chance):
                 drops[i] = 0
                 col_hue[i] = random.random()
             else:
                 drops[i] += col_speed[i] * speed_mult
 
-        if show_banner:
+        if show_credit:
             pulse_t += 0.09
-            banner_alpha = min(255, banner_alpha + 10)
+            credit_alpha = min(255, credit_alpha + 9)
+
             pulse = 0.5 + 0.5 * math.sin(pulse_t)
+            scale_pulse = 1.0 + 0.015 * pulse
 
-            title_surf = title_font.render("CORE TOOLS", True, RED_BRIGHT)
-            title_rect = title_surf.get_rect(center=(WIDTH // 2, HEIGHT // 2 - 16))
-            title_surf.set_alpha(banner_alpha)
-            screen.blit(title_surf, title_rect)
+            text_surf = credit_font.render(CREDIT_TEXT, True, WHITE)
+            if scale_pulse != 1.0:
+                w, h = text_surf.get_size()
+                text_surf = pygame.transform.smoothscale(
+                    text_surf, (max(1, int(w * scale_pulse)), max(1, int(h * scale_pulse)))
+                )
+            text_rect = text_surf.get_rect(center=(WIDTH // 2, HEIGHT // 2 - 10))
 
-            op_name = (state["login_user"] or "elliot").upper()
-            sub_surf = sub_font.render(f"OPERATOR: {op_name} // ELLIOT ALDERSON MODE", True, hsv((hue_shift * 3) % 1.0, 0.5, 1.0))
-            sub_surf.set_alpha(banner_alpha)
-            screen.blit(sub_surf, sub_surf.get_rect(center=(WIDTH // 2, HEIGHT // 2 + 42)))
+            # red glow halo, several soft passes offset outward with a breathing pulse
+            glow_layer = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+            glow_boost = int(40 * pulse)
+            for k in range(6):
+                offset = 4 + k * 3
+                glow_color = (min(255, RED_MAIN[0] + glow_boost),
+                              min(255, RED_MAIN[1] + glow_boost // 2),
+                              min(255, RED_MAIN[2] + glow_boost // 2))
+                glow_text = credit_font.render(CREDIT_TEXT, True, glow_color)
+                glow_text.set_alpha(max(0, 90 - k * 10))
+                for dx, dy in [(-offset, 0), (offset, 0), (0, -offset), (0, offset),
+                               (-offset, -offset), (offset, offset)]:
+                    glow_layer.blit(glow_text, text_rect.move(dx, dy), special_flags=pygame.BLEND_RGBA_ADD)
+            glow_layer.set_alpha(credit_alpha)
+            screen.blit(glow_layer, (0, 0))
 
-            if (pygame.time.get_ticks() // 450) % 2 == 0:
-                prompt_surf = prompt_font.render("Press ENTER to launch", True, WHITE)
-                screen.blit(prompt_surf, prompt_surf.get_rect(center=(WIDTH // 2, HEIGHT // 2 + 96)))
+            # main title: solid red with a subtle brightness pulse, no gradient
+            title_brightness = RED_MAIN[0] + int((RED_BRIGHT[0] - RED_MAIN[0]) * pulse)
+            title_g = RED_MAIN[1] + int((RED_BRIGHT[1] - RED_MAIN[1]) * pulse)
+            title_b = RED_MAIN[2] + int((RED_BRIGHT[2] - RED_MAIN[2]) * pulse)
+            title_surf = credit_font.render(CREDIT_TEXT, True, (title_brightness, title_g, title_b))
+            if scale_pulse != 1.0:
+                tw, th = title_surf.get_size()
+                title_surf = pygame.transform.smoothscale(
+                    title_surf, (max(1, int(tw * scale_pulse)), max(1, int(th * scale_pulse)))
+                )
+            title_surf.set_alpha(credit_alpha)
+            screen.blit(title_surf, text_rect)
 
-        if exiting and exit_start is not None:
-            exit_t = min(1.0, (pygame.time.get_ticks() - exit_start) / EXIT_DURATION_MS_LOCAL)
-            black = pygame.Surface((WIDTH, HEIGHT))
-            black.set_alpha(int(255 * (exit_t ** 1.4)))
-            black.fill((0, 0, 0))
-            screen.blit(black, (0, 0))
-            if exit_t >= 1.0:
-                break
-
-        pygame.display.flip()
-        clock.tick(60)
-
-
-def draw_settings_button(screen, font):
-    rect = pygame.Rect(12, 10, 142, 28)
-    pygame.draw.rect(screen, RED_MAIN, rect, 2)
-    screen.blit(font.render("[F] SETTINGS", True, RED_BRIGHT), (rect.x + 8, rect.y + 5))
-    return rect
-
-
-def draw_settings(screen, fonts):
-    f, big, small = fonts
-    screen.fill(BG_COLOR)
-    screen.blit(big.render(ui_label("settings"), True, RED_BRIGHT), (20, 58))
-    options = [ui_label("theme"), ui_label("language")]
-    values = [state["theme"].upper(), state["language"]]
-    y = 130
-    for i, label in enumerate(options):
-        active = i == state["settings_sel"]
-        color = RED_BRIGHT if active else RED_MAIN
-        screen.blit(f.render(("> " if active else "  ") + f"{label} : {values[i]}", True, color), (40, y))
-        y += 48
-    screen.blit(small.render(ui_label("hint"), True, RED_DIM), (20, HEIGHT - 48))
-    screen.blit(small.render(ui_label("back"), True, RED_DIM), (20, HEIGHT - 24))
-
-
-def draw_hud(screen, fonts):
-    f, big, small = fonts
-    screen.fill(BG_COLOR)
-    draw_settings_button(screen, f)
-    op = (state["login_user"] or "elliot").lower()
-    title_surf = big.render(f"CORE TOOLS  [{op}]", True, RED_BRIGHT)
-    screen.blit(title_surf, title_surf.get_rect(center=(WIDTH // 2, 24)))
-    y = 52
-
-    panel_w = (WIDTH - 60) // 2
-    panels = [(ui_label("network"), NETWORK_TOOLS), (ui_label("osint"), OSINT_TOOLS)]
-    for pi, (pname, tools) in enumerate(panels):
-        px = 20 + pi * (panel_w + 20)
-        rect = pygame.Rect(px, y, panel_w, HEIGHT - y - 70)
-        pygame.draw.rect(screen, RED_MAIN, rect, 2)
-        screen.blit(f.render(f"[ {pname} ]", True, RED_BRIGHT), (px + 8, y + 6))
-        list_top = y + 30
-        list_bottom = rect.bottom - 8
-        row_height = 38
-        visible_rows = max(1, (list_bottom - list_top) // row_height)
-        max_scroll = max(0, len(tools) - visible_rows)
-
-        if pi == state["panel"]:
-            if state["sel"] < state["panel_scroll"][pi]:
-                state["panel_scroll"][pi] = state["sel"]
-            elif state["sel"] >= state["panel_scroll"][pi] + visible_rows:
-                state["panel_scroll"][pi] = state["sel"] - visible_rows + 1
-        state["panel_scroll"][pi] = max(0, min(max_scroll, state["panel_scroll"][pi]))
-
-        old_clip = screen.get_clip()
-        screen.set_clip(pygame.Rect(px + 3, list_top, panel_w - 8, list_bottom - list_top))
-        first = state["panel_scroll"][pi]
-        last = min(len(tools), first + visible_rows)
-        for i in range(first, last):
-            name, desc = tools[i]
-            ry = list_top + (i - first) * row_height
-            active = (pi == state["panel"] and i == state["sel"])
-            color = RED_BRIGHT if active else RED_MAIN
-            screen.blit(f.render(f"{'>' if active else ' '} {name}", True, color), (px + 6, ry))
-            screen.blit(small.render(f"    {desc}", True, RED_DIM if not active else RED_MAIN), (px + 6, ry + 16))
-        screen.set_clip(old_clip)
-
-        if len(tools) > visible_rows:
-            track = pygame.Rect(rect.right - 8, list_top, 3, list_bottom - list_top)
-            pygame.draw.rect(screen, RED_DIM, track)
-            thumb_h = max(18, int(track.height * visible_rows / len(tools)))
-            thumb_y = track.y + int((track.height - thumb_h) * state["panel_scroll"][pi] / max(1, max_scroll))
-            pygame.draw.rect(screen, RED_BRIGHT if pi == state["panel"] else RED_MAIN,
-                             pygame.Rect(track.x, thumb_y, track.width, thumb_h))
-
-    uy = HEIGHT - 62
-    uc = RED_BRIGHT if state["panel"] == 2 else RED_MAIN
-    screen.blit(f.render(f"{'>' if state['panel'] == 2 else ' '} [ U ] UTILITIES  (encode/decode, hashes, password strength, ...)", True, uc), (20, uy))
-    hint_surf = small.render("[UP/DOWN] move   [TAB] switch panel   [ENTER] select   [F] settings   [ESC] quit", True, RED_DIM)
-    screen.blit(hint_surf, hint_surf.get_rect(center=(WIDTH // 2, HEIGHT - 16)))
-
-
-def draw_tool(screen, fonts, tool_name):
-    f, big, small = fonts
-    screen.fill(BG_COLOR)
-    screen.blit(big.render(tool_name, True, RED_BRIGHT), (20, 20))
-
-    if state["multi_input"]:
-        y = 56
-        screen.blit(f.render("Multi-field input — fill all, then ENTER on last", True, RED_MAIN), (20, y))
-        y += 24
-        for i, (label, val) in enumerate(state["input_fields"]):
-            active = i == state["input_field_idx"]
-            col = RED_BRIGHT if active else RED_MAIN
-            screen.blit(small.render(label, True, col), (20, y))
-            y += 16
-            boxr = pygame.Rect(20, y, WIDTH - 40, 24)
-            pygame.draw.rect(screen, RED_MAIN, boxr, 2)
-            disp = val + ("|" if active and (pygame.time.get_ticks() // 500) % 2 == 0 else "")
-            screen.blit(small.render(disp, True, RED_BRIGHT if active else RED_DIM), (26, y + 4))
-            y += 32
-        screen.blit(small.render("[TAB] next field   [ENTER] run   [ESC] back", True, RED_DIM), (20, HEIGHT - 24))
-        return
-
-    if state["input_active"]:
-        screen.blit(f.render(state["input_prompt"] or "Input:", True, RED_MAIN), (20, 60))
-        boxr = pygame.Rect(20, 82, WIDTH - 40, 28)
-        pygame.draw.rect(screen, RED_MAIN, boxr, 2)
-        inp_surf = f.render(state["input_value"] + ("|" if (pygame.time.get_ticks() // 500) % 2 == 0 else " "), True, RED_BRIGHT)
-        screen.blit(inp_surf, (26, 86))
-        screen.blit(small.render("Type input, ENTER to run, ESC back", True, RED_DIM), (20, 118))
-        return
-
-    if not state["tool_do
+            # subtitle
+            sub_hue = (hue_shift * 3) % 1.0
+            sub_color = hsv(sub_hue, 0.5, 1.0)
+            sub_surf =
