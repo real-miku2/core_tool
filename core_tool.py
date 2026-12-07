@@ -427,7 +427,7 @@ def boot_intro(screen, clock):
 
             # leading character: bright, near-white with a hue tint
             lead_hue = col_hue[i]
-            lead_color = (255, 55, 70) if lead_hue == 0.0 else (40, 255, 100)
+            lead_color = (255, 55, 70) if lead_hue == 0.0 
             ch = random.choice(CHARSET)
             screen.blit(rain_font.render(ch, True, lead_color), (int(x), int(y)))
 
@@ -499,11 +499,19 @@ def boot_intro(screen, clock):
             if credit_start and (pygame.time.get_ticks() - credit_start) >= CREDIT_HOLD_MS:
                 prompt_ready = True
             if prompt_ready:
+                p_color = (0, 220, 75)
+                prompt_surf = prompt_font.render("Press  ENTER  to continue", True, p_color)
                 blink = (pygame.time.get_ticks() // 450) % 2 == 0
                 if blink:
-                    p_color = (0, 220, 75)
-                    prompt_surf 
+                    screen.blit(
+                        prompt_surf,
+                        prompt_surf.get_rect(center=(WIDTH // 2, HEIGHT // 2 + 110))
+                    )
 
+        # subtle scanlines for depth
+        scan_alpha = 18
+        for y in range(0, HEIGHT, 4):
+            pygame.draw.line(screen, (0, 0, 0, scan_alpha), (0, y), (WIDTH, y))
 
         if exiting:
             exit_elapsed = pygame.time.get_ticks() - exit_start
