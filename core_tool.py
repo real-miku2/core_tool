@@ -44,11 +44,8 @@ DIM = (0, 75, 30)
 WHITE = (255, 255, 255)
 
 THEMES = {
-    "green": ((140, 255, 165), (0, 210, 85), (0, 75, 30)),
-    "red": ((255, 95, 110), (225, 20, 50), (85, 0, 20)),
-    "blue": ((110, 205, 255), (0, 130, 255), (0, 45, 95)),
-    "yellow": ((255, 240, 120), (235, 185, 0), (95, 70, 0)),
-    "rainbow": ((140, 255, 165), (0, 210, 85), (0, 75, 30)),
+    # Core Tools uses a fixed red-neon interface.
+    "red": ((255, 105, 115), (255, 25, 45), (85, 0, 18)),
 }
 LANGUAGES = ["English", "Italiano", "Русский", "Polski", "Español", "Français"]
 UI_TEXT = {
@@ -102,28 +99,21 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SESSION_FILE = os.path.join(BASE_DIR, "session.json")
 state = {
     "mode": "intro", "username": "", "panel": 0, "sel": 0,
-    "tool": None, "input": "", "results": [], "theme": "green",
+    "tool": None, "input": "", "results": [], "theme": "red",
     "language": "English", "settings_sel": 0, "settings": False,
     "rainbow_hue": 0.0,
 }
-BRIGHT, MAIN, DIM = THEMES["green"]
+BRIGHT, MAIN, DIM = THEMES["red"]
 
 
 def apply_theme():
     global BRIGHT, MAIN, DIM
-    BRIGHT, MAIN, DIM = THEMES.get(state["theme"], THEMES["green"])
+    BRIGHT, MAIN, DIM = THEMES.get(state["theme"], THEMES["red"])
 
 
 def update_theme():
-    if state["theme"] != "rainbow":
-        return
-    hue = (time.time() * 0.2) % 1.0
-    r, g, b = colorsys.hsv_to_rgb(hue, 0.75, 1.0)
-    BRIGHT = (int(r * 255), int(g * 255), int(b * 255))
-    r, g, b = colorsys.hsv_to_rgb((hue + 0.04) % 1.0, 1.0, 0.82)
-    MAIN = (int(r * 255), int(g * 255), int(b * 255))
-    r, g, b = colorsys.hsv_to_rgb((hue + 0.04) % 1.0, 0.9, 0.35)
-    DIM = (int(r * 255), int(g * 255), int(b * 255))
+    # Deliberately fixed red palette; no rainbow or alternate colors.
+    apply_theme()
 
 
 def label(key):
@@ -364,7 +354,7 @@ def boot_intro(screen, clock):
     RAIN_DURATION_MS = 3400
     CREDIT_HOLD_MS = 2600
     EXIT_DURATION_MS = 900
-    BG_COLOR = (4, 2, 10)
+    BG_COLOR = (0, 0, 0)
     RED_MAIN = (255, 25, 45)
     RED_BRIGHT = (255, 110, 120)
     CREDIT_TEXT = "CORE TOOLS"
@@ -384,8 +374,8 @@ def boot_intro(screen, clock):
     )
     cols = WIDTH // FONT_SIZE
     drops = [random.randint(-30, 0) for _ in range(cols)]
-    # each column gets its own hue so the rain is multicolored, not monochrome
-    col_hue = [random.random() for _ in range(cols)]
+    # Each column is assigned only red or green for the Matrix rain.
+    col_hue = [random.choice((0.0, 1.0 / 3.0)) for _ in range(cols)]
     col_speed = [random.uniform(0.6, 1.3) for _ in range(cols)]
 
     fade_surface = pygame.Surface((WIDTH, HEIGHT))
@@ -436,23 +426,23 @@ def boot_intro(screen, clock):
             y = drops[i] * FONT_SIZE
 
             # leading character: bright, near-white with a hue tint
-            lead_hue = (col_hue[i] + hue_shift) % 1.0
-            lead_color = hsv(lead_hue, 0.35, 1.0)
+            lead_hue = col_hue[i]
+            lead_color = (255, 55, 70) if lead_hue == 0.0 else (40, 255, 100)
             ch = random.choice(CHARSET)
-            screen.blit(rain_font.render(ch, True, lead_color), (x, y))
+            screen.blit(rain_font.render(ch, True, lead_color), (int(x), int(y)))
 
             # trailing character behind it: fully saturated color
-            trail_hue = (col_hue[i] + hue_shift + 0.02) % 1.0
-            trail_color = hsv(trail_hue, 0.95, 0.9)
-            screen.blit(rain_font.render(random.choice(CHARSET), True, trail_color), (x, y - FONT_SIZE))
+            trail_hue = col_hue[i]
+            trail_color = (255, 25, 45) if trail_hue == 0.0 else (0, 210, 70)
+            screen.blit(rain_font.render(random.choice(CHARSET), True, trail_color), (int(x), int(y - FONT_SIZE)))
 
             # second trailing glyph, dimmer, same hue family
-            dim_color = hsv(trail_hue, 0.9, 0.35)
-            screen.blit(rain_font.render(random.choice(CHARSET), True, dim_color), (x, y - 2 * FONT_SIZE))
+            dim_color = (105, 0, 15) if trail_hue == 0.0 else (0, 75, 25)
+            screen.blit(rain_font.render(random.choice(CHARSET), True, dim_color), (int(x), int(y - 2 * FONT_SIZE)))
 
             if y > HEIGHT and random.random() > (1 - step_chance):
                 drops[i] = 0
-                col_hue[i] = random.random()
+                col_hue[i] = random.choice((0.0, 1.0 / 3.0))
             else:
                 drops[i] += col_speed[i] * speed_mult
 
@@ -463,7 +453,7 @@ def boot_intro(screen, clock):
             pulse = 0.5 + 0.5 * math.sin(pulse_t)
             scale_pulse = 1.0 + 0.015 * pulse
 
-            text_surf = credit_font.render(CREDIT_TEXT, True, WHITE)
+            text_surf = credit_font.render(CREDIT_TEXT, True, RED_MAIN)
             if scale_pulse != 1.0:
                 w, h = text_surf.get_size()
                 text_surf = pygame.transform.smoothscale(
@@ -500,9 +490,8 @@ def boot_intro(screen, clock):
             title_surf.set_alpha(credit_alpha)
             screen.blit(title_surf, text_rect)
 
-                        # subtitle
-            sub_hue = (hue_shift * 3) % 1.0
-            sub_color = hsv(sub_hue, 0.5, 1.0)
+            # subtitle
+            sub_color = (0, 220, 75)
             sub_surf = sub_font.render(SUBTITLE, True, sub_color)
             sub_surf.set_alpha(credit_alpha)
             screen.blit(sub_surf, sub_surf.get_rect(center=(WIDTH // 2, HEIGHT // 2 + 56)))
@@ -512,15 +501,9 @@ def boot_intro(screen, clock):
             if prompt_ready:
                 blink = (pygame.time.get_ticks() // 450) % 2 == 0
                 if blink:
-                    p_hue = (hue_shift * 4) % 1.0
-                    p_color = hsv(p_hue, 0.6, 1.0)
-                    prompt_surf = prompt_font.render("Press  ENTER  to continue", True, p_color)
-                    screen.blit(prompt_surf, prompt_surf.get_rect(center=(WIDTH // 2, HEIGHT // 2 + 110)))
+                    p_color = (0, 220, 75)
+                    prompt_surf 
 
-        # subtle scanlines for depth
-        scan_alpha = 18
-        for y in range(0, HEIGHT, 4):
-            pygame.draw.line(screen, (0, 0, 0, scan_alpha), (0, y), (WIDTH, y))
 
         if exiting:
             exit_elapsed = pygame.time.get_ticks() - exit_start
@@ -539,7 +522,7 @@ def boot_intro(screen, clock):
             if ring_alpha > 0:
                 ring_surf = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
                 pygame.draw.circle(ring_surf, (*RED_MAIN, ring_alpha),
-                                    (WIDTH // 2, HEIGHT // 2), ring_radius, width=10)
+                                    (WIDTH // 2, HEIGHT // 2), ring_radius, 10)
                 screen.blit(ring_surf, (0, 0), special_flags=pygame.BLEND_RGBA_ADD)
 
             # fade everything to black as the exit progresses
@@ -669,8 +652,8 @@ def draw_settings(screen, fonts):
     f, big, small = fonts
     screen.fill(BG)
     screen.blit(big.render(label("settings"), True, BRIGHT), (20, 50))
-    options = [label("theme"), label("language")]
-    values = [state["theme"].upper(), state["language"]]
+    options = [label("language")]
+    values = [state["language"]]
     for i, option in enumerate(options):
         active = i == state["settings_sel"]
         suffix = " : " + values[i] if values[i] else ""
@@ -679,15 +662,9 @@ def draw_settings(screen, fonts):
 
 
 def change_setting(direction):
-    selected = state["settings_sel"]
-    if selected == 0:
-        themes = list(THEMES)
-        idx = themes.index(state["theme"])
-        state["theme"] = themes[(idx + direction) % len(themes)]
-        apply_theme()
-    elif selected == 1:
-        idx = LANGUAGES.index(state["language"])
-        state["language"] = LANGUAGES[(idx + direction) % len(LANGUAGES)]
+    # The interface is locked to red neon; language is the only setting.
+    idx = LANGUAGES.index(state["language"])
+    state["language"] = LANGUAGES[(idx + direction) % len(LANGUAGES)]
 
 
 def main():
